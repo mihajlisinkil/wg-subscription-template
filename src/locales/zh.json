@@ -132,6 +132,16 @@
       "appletv": "Apple TV",
       "androidtv": "Android TV",
       "other": "其他"
+    },
+    "addToApp": "添加到应用",
+    "addToAppPickWireGuard": "请在分享菜单中选择 WireGuard",
+    "addToAppSaved": "文件已下载",
+    "addToAppSteps": {
+      "android": "在 WireGuard 中点击 +，选择 “Import from file or archive” 并打开此文件。",
+      "windows": "在 WireGuard 中点击 “Import tunnel(s) from file” 并选择此文件。",
+      "macos": "在 WireGuard 中点击 “Import tunnel(s) from file” 并选择此文件。",
+      "ios": "在“文件”应用中打开此文件，点击分享并选择 WireGuard。",
+      "other": "打开 WireGuard 并导入此文件。"
     }
   }
 }

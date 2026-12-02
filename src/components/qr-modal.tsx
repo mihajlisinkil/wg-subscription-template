@@ -13,21 +13,21 @@ import { Button } from '@/components/ui/button';
 import { useDir } from '@/hooks/useDir';
 import { cn } from '@/lib/utils';
 import type { ParsedLink } from '@/lib/linkParser';
-import { downloadTextFile, getWireGuardDownloadPayload } from '@/lib/subscriptionConfig';
+import { downloadTextFile, type WireGuardFile } from '@/lib/subscriptionConfig';
 
 interface QRModalProps {
   link: ParsedLink;
+  download: WireGuardFile | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
 type WireGuardQrMode = 'config' | 'uri';
 
-export const QRModal = memo(({ link, open, onOpenChange }: QRModalProps) => {
+export const QRModal = memo(({ link, download: wireGuardDownload, open, onOpenChange }: QRModalProps) => {
   const { t } = useTranslation();
   const dir = useDir();
   const [wireGuardQrMode, setWireGuardQrMode] = useState<WireGuardQrMode>('config');
-  const wireGuardDownload = useMemo(() => getWireGuardDownloadPayload(link.raw), [link.raw]);
   const qrValue = wireGuardDownload && wireGuardQrMode === 'config' ? wireGuardDownload.content : link.raw;
 
   useEffect(() => {

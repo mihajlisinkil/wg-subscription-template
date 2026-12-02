@@ -132,6 +132,16 @@
       "appletv": "Apple TV",
       "androidtv": "Android TV",
       "other": "سایر"
+    },
+    "addToApp": "اضافه کردن به برنامه",
+    "addToAppPickWireGuard": "از منوی اشتراک‌گذاری، WireGuard را انتخاب کنید",
+    "addToAppSaved": "فایل دانلود شد",
+    "addToAppSteps": {
+      "android": "در برنامه WireGuard روی + بزنید، «Import from file or archive» را انتخاب کنید و همین فایل را باز کنید.",
+      "windows": "در برنامه WireGuard روی «Import tunnel(s) from file» بزنید و همین فایل را انتخاب کنید.",
+      "macos": "در برنامه WireGuard روی «Import tunnel(s) from file» بزنید و همین فایل را انتخاب کنید.",
+      "ios": "فایل را در برنامه Files باز کنید، دکمه اشتراک‌گذاری را بزنید و WireGuard را انتخاب کنید.",
+      "other": "برنامه WireGuard را باز کنید و همین فایل را import کنید."
     }
   }
 }

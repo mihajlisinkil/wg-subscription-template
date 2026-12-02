@@ -1,5 +1,28 @@
+import { strToU8, zipSync } from 'fflate'
+
 const WIREGUARD_PROTOCOL = 'wireguard://'
 const TEXT_FILE_MIME_TYPE = 'application/octet-stream'
+
+// WireGuard apps take the tunnel name from the file name and only accept
+// [A-Za-z0-9_=+.-]. Android caps it at 15 characters (Windows at 32), so a
+// longer or non-Latin name makes the import fail with "Invalid name".
+const TUNNEL_NAME_MAX_LENGTH = 15
+const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com\d|lpt\d)$/i
+
+const toTunnelName = (value: string, fallback: string) => {
+  let name = value
+    .replace(/[^A-Za-z0-9_=+.-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-.]+/, '')
+    .slice(0, TUNNEL_NAME_MAX_LENGTH)
+    .replace(/[-.]+$/, '')
+
+  if (WINDOWS_RESERVED_NAME.test(name)) {
+    name = `wg-${name}`
+  }
+
+  return name || fallback
+}
 
 const safeDecodeURIComponent = (value: string) => {
   try {
@@ -28,17 +51,6 @@ const getSearchParam = (params: URLSearchParams, name: string) => {
   }
 
   return ''
-}
-
-const sanitizeFileNameSegment = (value: string | null | undefined) => {
-  if (!value) return ''
-
-  return safeDecodeURIComponent(value)
-    .replace(/[<>:"/\\|?*]/g, '-')
-    .replace(/\s+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^\.+|\.+$/g, '')
-    .trim()
 }
 
 const getWireGuardEndpointHost = (hostname: string) => {
@@ -124,8 +136,11 @@ export const convertWireGuardUrlToConfig = (value: string) => {
     lines.push(`MTU = ${parsed.mtu}`)
   }
 
+  // "Reserved" is an Xray/sing-box extension, not part of the .conf format.
+  // The official WireGuard apps reject a file that contains an unknown key,
+  // so it is kept only as a comment. The URI QR code still carries it.
   if (parsed.reserved) {
-    lines.push(`Reserved = ${parsed.reserved}`)
+    lines.push(`# Reserved = ${parsed.reserved}`)
   }
 
   lines.push('')
@@ -156,12 +171,49 @@ export const buildWireGuardDownloadFileName = (value: string) => {
     return 'wireguard.conf'
   }
 
-  const fileNameParts = [sanitizeFileNameSegment(parsed.remark)].filter(Boolean)
-  const fallbackPart =
-    sanitizeFileNameSegment(formatCommaSeparatedValue(parsed.address).replace(/[,:/[\]]+/g, '-')) || 'wireguard'
-
-  return `${fileNameParts.join('_') || fallbackPart}.conf`
+  return `${toTunnelName(parsed.remark, 'wireguard')}.conf`
 }
+
+export type WireGuardFile = {
+  content: string
+  fileName: string
+}
+
+/**
+ * Builds the .conf file for every WireGuard link, index-aligned with `links`
+ * (null for anything that is not a usable WireGuard link). File names are
+ * valid tunnel names and unique, so two configs with the same remark do not
+ * end up as "TR (1).conf", which the WireGuard apps would refuse to import.
+ */
+export const buildWireGuardFiles = (links: string[]): (WireGuardFile | null)[] => {
+  const usedNames = new Set<string>()
+
+  return links.map((link, index) => {
+    const parsed = parseWireGuardUri(link)
+    const content = convertWireGuardUrlToConfig(link)
+    if (!parsed || !content) {
+      return null
+    }
+
+    const baseName = toTunnelName(parsed.remark, `wg${index + 1}`)
+    let name = baseName
+    let suffix = 1
+
+    while (usedNames.has(name.toLowerCase())) {
+      suffix += 1
+      const tail = `-${suffix}`
+      name = `${baseName.slice(0, TUNNEL_NAME_MAX_LENGTH - tail.length)}${tail}`
+    }
+
+    usedNames.add(name.toLowerCase())
+    return { content, fileName: `${name}.conf` }
+  })
+}
+
+/** Packs several configs into one archive; every WireGuard app imports .zip files. */
+export const buildWireGuardZip = (files: WireGuardFile[]) =>
+  // zipSync always allocates a plain ArrayBuffer, so the narrower type is safe.
+  zipSync(Object.fromEntries(files.map(file => [file.fileName, strToU8(file.content)]))) as Uint8Array<ArrayBuffer>
 
 export const getWireGuardDownloadPayload = (value: string) => {
   if (!isWireGuardConfigUrl(value)) {
@@ -224,7 +276,11 @@ export const prepareSubscriptionContentForCopy = (content: string) => {
   }
 }
 
-export const downloadTextFile = (content: string, fileName: string, mimeType = TEXT_FILE_MIME_TYPE) => {
+export const downloadTextFile = (
+  content: string | Uint8Array<ArrayBuffer>,
+  fileName: string,
+  mimeType = TEXT_FILE_MIME_TYPE
+) => {
   const blob = new Blob([content], { type: mimeType })
   const downloadUrl = window.URL.createObjectURL(blob)
   const anchor = document.createElement('a')
@@ -234,5 +290,7 @@ export const downloadTextFile = (content: string, fileName: string, mimeType = T
   document.body.appendChild(anchor)
   anchor.click()
   document.body.removeChild(anchor)
-  window.URL.revokeObjectURL(downloadUrl)
+  // Revoking right away can cancel the download on iOS Safari
+  // ("WebKitBlobResource error 1"), so give the browser time to read it.
+  window.setTimeout(() => window.URL.revokeObjectURL(downloadUrl), 30_000)
 }

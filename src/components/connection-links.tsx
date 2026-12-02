@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Check, ScanQrCode, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { parseLinks, type ParsedLink } from '@/lib/linkParser';
-import { downloadTextFile, getWireGuardDownloadPayload } from '@/lib/subscriptionConfig';
+import { buildWireGuardFiles, downloadTextFile, type WireGuardFile } from '@/lib/subscriptionConfig';
 import { QRModal } from '@/components/qr-modal';
 import { useDir } from '@/hooks/useDir';
 import { cn } from '@/lib/utils';
@@ -12,14 +12,9 @@ interface ConnectionLinksProps {
   links: string[];
 }
 
-type DownloadPayload = {
-  content: string;
-  fileName: string;
-};
-
 type ConfigRow = {
   link: ParsedLink;
-  download: DownloadPayload | null;
+  download: WireGuardFile | null;
 };
 
 // Browsers throttle (or silently drop) a burst of downloads fired in the same
@@ -29,7 +24,7 @@ const DOWNLOAD_GAP_MS = 400;
 export const ConnectionLinks = memo(({ links }: ConnectionLinksProps) => {
   const { t } = useTranslation();
   const dir = useDir();
-  const [selectedLink, setSelectedLink] = useState<ParsedLink | null>(null);
+  const [selectedRow, setSelectedRow] = useState<ConfigRow | null>(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [downloadAllSuccess, setDownloadAllSuccess] = useState(false);
   const [isDownloadingAll, setIsDownloadingAll] = useState(false);
@@ -48,19 +43,18 @@ export const ConnectionLinks = memo(({ links }: ConnectionLinksProps) => {
     };
   }, []);
 
-  // Parse the links and resolve their WireGuard payload once, instead of
-  // re-parsing every link on every render.
-  const rows = useMemo<ConfigRow[]>(
-    () =>
-      parseLinks(links).map(link => ({
-        link,
-        download: getWireGuardDownloadPayload(link.raw),
-      })),
-    [links]
-  );
+  // Parse the links and build their .conf files once. File names are unique
+  // across the list, so every button and the QR dialog use the same name.
+  const rows = useMemo<ConfigRow[]>(() => {
+    const files = buildWireGuardFiles(links);
+    return parseLinks(links).map((link, index) => ({
+      link,
+      download: files[index],
+    }));
+  }, [links]);
 
   const downloadableRows = useMemo(
-    () => rows.filter((row): row is ConfigRow & { download: DownloadPayload } => Boolean(row.download)),
+    () => rows.filter((row): row is ConfigRow & { download: WireGuardFile } => Boolean(row.download)),
     [rows]
   );
 
@@ -98,22 +92,13 @@ export const ConnectionLinks = memo(({ links }: ConnectionLinksProps) => {
 
     setIsDownloadingAll(true);
 
-    // Two configs can carry the same remark, which would make the browser
-    // overwrite the earlier file. Keep every file name unique.
-    const usedNames = new Map<string, number>();
     let failed = 0;
 
     for (let index = 0; index < downloadableRows.length; index += 1) {
       const payload = downloadableRows[index].download;
-      const seen = usedNames.get(payload.fileName) ?? 0;
-      usedNames.set(payload.fileName, seen + 1);
-
-      const fileName = seen === 0
-        ? payload.fileName
-        : `${payload.fileName.replace(/\.conf$/i, '')}-${seen + 1}.conf`;
 
       try {
-        downloadTextFile(payload.content, fileName);
+        downloadTextFile(payload.content, payload.fileName);
       } catch (error) {
         console.error('Failed to download WireGuard config:', error);
         failed += 1;
@@ -147,8 +132,8 @@ export const ConnectionLinks = memo(({ links }: ConnectionLinksProps) => {
     }, 2000);
   }, [downloadableRows, isDownloadingAll, t]);
 
-  const handleShowQR = useCallback((link: ParsedLink) => {
-    setSelectedLink(link);
+  const handleShowQR = useCallback((row: ConfigRow) => {
+    setSelectedRow(row);
     setQrModalOpen(true);
   }, []);
 
@@ -219,7 +204,7 @@ export const ConnectionLinks = memo(({ links }: ConnectionLinksProps) => {
                 )}
 
                 <button
-                  onClick={() => handleShowQR(row.link)}
+                  onClick={() => handleShowQR(row)}
                   className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-muted px-3 py-1.5 text-sm font-medium transition-all hover:bg-secondary sm:flex-none"
                   title={t('qr.show')}
                 >
@@ -233,9 +218,10 @@ export const ConnectionLinks = memo(({ links }: ConnectionLinksProps) => {
       </div>
 
       {/* Keep the dialog mounted after close so Radix can play exit animations */}
-      {selectedLink && (
+      {selectedRow && (
         <QRModal
-          link={selectedLink}
+          link={selectedRow.link}
+          download={selectedRow.download}
           open={qrModalOpen}
           onOpenChange={setQrModalOpen}
         />

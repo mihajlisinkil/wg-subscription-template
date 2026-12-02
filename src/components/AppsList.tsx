@@ -1,10 +1,17 @@
 "use client"
 import React from 'react'
 import { useTranslation } from 'react-i18next'
-import { useApps } from '@/hooks/useUserData'
+import { toast } from 'sonner'
+import { useApps, useConfigData } from '@/hooks/useUserData'
 import { cn } from '@/lib/utils'
 import { detectOS, getPlatformPriority, mapOSToPlatform } from '@/lib/osDetector'
-import { Download, Monitor, Tv } from 'lucide-react'
+import {
+    buildWireGuardFiles,
+    buildWireGuardZip,
+    downloadTextFile,
+    type WireGuardFile,
+} from '@/lib/subscriptionConfig'
+import { Download, Monitor, Plus, Tv } from 'lucide-react'
 import {
     Accordion,
     AccordionContent,
@@ -51,10 +58,27 @@ const PLATFORM_ICONS: Record<string, React.ComponentType<PlatformIconProps>> = {
     other: Monitor,
 }
 
+// The official WireGuard apps have no link or URL scheme for importing a
+// config, so for them the button hands over a file instead of a deep link.
+const isWireGuardApp = (app: { name?: string }) => /wire\s*guard/i.test(app.name ?? '')
+
+const addToAppClassName =
+    "text-sm px-2 py-1 rounded bg-primary text-primary-foreground hover:opacity-90 inline-flex items-center gap-1 transition-opacity cursor-pointer"
+
 export const AppsList = React.memo(function AppsList() {
     const { t, i18n } = useTranslation()
     const { apps, appsError, appsLoading } = useApps()
     const appsList = apps ?? []
+    const { data: configData } = useConfigData()
+    const linksKey = configData?.links.join('\n') ?? ''
+
+    const wireGuardFiles = React.useMemo(
+        () =>
+            buildWireGuardFiles(linksKey ? linksKey.split('\n') : []).filter(
+                (file): file is WireGuardFile => Boolean(file)
+            ),
+        [linksKey]
+    )
 
     const currentLang = i18n.language?.startsWith('fa')
         ? 'fa'
@@ -87,6 +111,45 @@ export const AppsList = React.memo(function AppsList() {
         ],
         [platformGroups, platformOrder]
     )
+
+    const handleAddToWireGuard = React.useCallback(() => {
+        if (wireGuardFiles.length === 0) return
+
+        // One config goes as a plain .conf; several go as one .zip, which
+        // every WireGuard app imports in a single step.
+        const single = wireGuardFiles.length === 1
+        const fileName = single ? wireGuardFiles[0].fileName : 'wireguard.zip'
+        const data = single ? wireGuardFiles[0].content : buildWireGuardZip(wireGuardFiles)
+
+        const downloadWithSteps = () => {
+            downloadTextFile(data, fileName, single ? undefined : 'application/zip')
+            // No {{placeholders}} here: the panel renders this whole page with
+            // Jinja, which strips them out of the bundled translations.
+            toast.success(`${t('apps.addToAppSaved')}: ${fileName}`, {
+                description: t(`apps.addToAppSteps.${currentOS}`, {
+                    defaultValue: t('apps.addToAppSteps.other'),
+                }),
+                duration: 12000,
+            })
+        }
+
+        // iOS is the only platform where a web page can hand a file straight
+        // to WireGuard: the share sheet lists it because it opens .conf/.zip.
+        if (currentOS === 'ios' && typeof navigator.canShare === 'function') {
+            const file = new File([data], fileName, { type: single ? 'text/plain' : 'application/zip' })
+
+            if (navigator.canShare({ files: [file] })) {
+                toast.info(t('apps.addToAppPickWireGuard'), { duration: 8000 })
+                navigator.share({ files: [file] }).catch((error: unknown) => {
+                    if (error instanceof DOMException && error.name === 'AbortError') return
+                    downloadWithSteps()
+                })
+                return
+            }
+        }
+
+        downloadWithSteps()
+    }, [currentOS, t, wireGuardFiles])
 
     // Get default open accordion (current OS platform)
     const defaultOpenValue = React.useMemo(
@@ -166,6 +229,14 @@ export const AppsList = React.memo(function AppsList() {
                                                 <AppCard
                                                     key={`${app.name}-${idx}`}
                                                     app={app}
+                                                    onAddToApp={
+                                                        !app.import_url &&
+                                                        isCurrentOS &&
+                                                        wireGuardFiles.length > 0 &&
+                                                        isWireGuardApp(app)
+                                                            ? handleAddToWireGuard
+                                                            : undefined
+                                                    }
                                                     desc={desc}
                                                     dlToShow={dlToShow}
                                                     fallbackIcon={IconComponent}
@@ -184,8 +255,9 @@ export const AppsList = React.memo(function AppsList() {
 })
 
 // Minimal App Card Component
-const AppCard = React.memo(function AppCard({ app, desc, dlToShow, fallbackIcon: FallbackIcon, t }: {
+const AppCard = React.memo(function AppCard({ app, desc, dlToShow, fallbackIcon: FallbackIcon, onAddToApp, t }: {
     app: any;
+    onAddToApp?: () => void;
     desc: string;
     dlToShow: any[];
     fallbackIcon: React.ComponentType<PlatformIconProps>;
@@ -254,6 +326,20 @@ const AppCard = React.memo(function AppCard({ app, desc, dlToShow, fallbackIcon:
                             {dl.name}
                         </a>
                     ))}
+
+                    {/* Add to app: the panel's deep link when the admin set one,
+                        otherwise the WireGuard file hand-off */}
+                    {app.import_url ? (
+                        <a href={app.import_url} className={addToAppClassName}>
+                            <Plus className="w-3 h-3" />
+                            {t('apps.addToApp')}
+                        </a>
+                    ) : onAddToApp ? (
+                        <button type="button" onClick={onAddToApp} className={addToAppClassName}>
+                            <Plus className="w-3 h-3" />
+                            {t('apps.addToApp')}
+                        </button>
+                    ) : null}
                 </div>
             </div>
         </div>
