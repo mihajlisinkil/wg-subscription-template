@@ -58,8 +58,10 @@ const PLATFORM_ICONS: Record<string, React.ComponentType<PlatformIconProps>> = {
     other: Monitor,
 }
 
-// The official WireGuard apps have no link or URL scheme for importing a
-// config, so for them the button hands over a file instead of a deep link.
+// The official WireGuard apps register no URL scheme, so a deep link set for
+// them in the panel (such as wireguard://add/...) either does nothing (Android)
+// or opens whichever other app claims the scheme (V2Box on macOS). For them the
+// button always hands over the config file and ignores the panel's import URL.
 const isWireGuardApp = (app: { name?: string }) => /wire\s*guard/i.test(app.name ?? '')
 
 const addToAppClassName =
@@ -229,11 +231,13 @@ export const AppsList = React.memo(function AppsList() {
                                                 <AppCard
                                                     key={`${app.name}-${idx}`}
                                                     app={app}
+                                                    importUrl={
+                                                        isWireGuardApp(app) ? undefined : app.import_url || undefined
+                                                    }
                                                     onAddToApp={
-                                                        !app.import_url &&
+                                                        isWireGuardApp(app) &&
                                                         isCurrentOS &&
-                                                        wireGuardFiles.length > 0 &&
-                                                        isWireGuardApp(app)
+                                                        wireGuardFiles.length > 0
                                                             ? handleAddToWireGuard
                                                             : undefined
                                                     }
@@ -255,8 +259,9 @@ export const AppsList = React.memo(function AppsList() {
 })
 
 // Minimal App Card Component
-const AppCard = React.memo(function AppCard({ app, desc, dlToShow, fallbackIcon: FallbackIcon, onAddToApp, t }: {
+const AppCard = React.memo(function AppCard({ app, desc, dlToShow, fallbackIcon: FallbackIcon, importUrl, onAddToApp, t }: {
     app: any;
+    importUrl?: string;
     onAddToApp?: () => void;
     desc: string;
     dlToShow: any[];
@@ -329,8 +334,8 @@ const AppCard = React.memo(function AppCard({ app, desc, dlToShow, fallbackIcon:
 
                     {/* Add to app: the panel's deep link when the admin set one,
                         otherwise the WireGuard file hand-off */}
-                    {app.import_url ? (
-                        <a href={app.import_url} className={addToAppClassName}>
+                    {importUrl ? (
+                        <a href={importUrl} className={addToAppClassName}>
                             <Plus className="w-3 h-3" />
                             {t('apps.addToApp')}
                         </a>
